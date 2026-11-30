@@ -38,13 +38,25 @@ int tok_load(Tokenizer* t, const uint8_t* data, size_t size) {
     t->rank = malloc(cap * sizeof(uint32_t));
     t->merged = malloc(cap * sizeof(uint32_t));
     for (uint32_t r = 0; r < t->n_merges; r++, p += 12) {
-        uint64_t key = ((uint64_t)rd32(p) << 32 | rd32(p + 4)) + 1;
+        uint32_t a = rd32(p), b = rd32(p + 4), m = rd32(p + 8);
+        // A corrupted or adversarial tokenizer.bin can give an out-of-range id (read below would go out of
+        // bounds) or a merge whose result isn't the concatenation of its halves; bpe_long() re-windows by
+        // byte length, so the latter can put it in an infinite loop. Reject both before they're used.
+        if (a >= t->n_vocab || b >= t->n_vocab || m >= t->n_vocab ||
+            t->raw_len[m] != t->raw_len[a] + t->raw_len[b] ||
+            memcmp(t->raw[m], t->raw[a], t->raw_len[a]) ||
+            memcmp(t->raw[m] + t->raw_len[a], t->raw[b], t->raw_len[b])) {
+            free(t->raw); free(t->raw_len); free(t->special);
+            free(t->keys); free(t->rank); free(t->merged);
+            return -2;
+        }
+        uint64_t key = ((uint64_t)a << 32 | b) + 1;
         uint32_t h = (uint32_t)(key * 0x9E3779B97F4A7C15ull >> 40) & t->mask;
         while (t->keys[h] && t->keys[h] != key) h = (h + 1) & t->mask;
         if (!t->keys[h]) {
             t->keys[h] = key;
             t->rank[h] = r;
-            t->merged[h] = rd32(p + 8);
+            t->merged[h] = m;
         }
     }
     return (size_t)(p - data) == size ? 0 : -2;
