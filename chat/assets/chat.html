@@ -315,7 +315,7 @@ function setLang(fallback){
 }
 
 // ---- state ----
-var CTX=16384,MODEL="",SW="",UIKEY=false,THINK=lsGet("garlic.think")=="1";
+var CTX=16384,MODEL="",switchingTo="",UIKEY=false,THINK=lsGet("garlic.think")=="1";
 var conv=[],used=0,gen=null,conn="";
 var app=$("app"),main=$("main"),log=$("log"),inp=$("in"),go=$("go");
 var MOBILE=matchMedia("(hover:none) and (pointer:coarse)").matches;
@@ -484,7 +484,7 @@ function getJSON(path,ms){
   return fetch(path,{headers:hdrs(),signal:c.signal,cache:"no-store"}).then(function(r){return r.json().catch(function(){return null}).then(function(j){return {s:r.status,j:j}})},function(){return {s:0,j:null}}).finally(function(){clearTimeout(tm)});
 }
 function setConn(s){
-  if(SW)s="sw";   // (the app restarts: offline for a while is expected)
+  if(switchingTo)s="sw";   // (the app restarts: offline for a while is expected)
   if(s==conn)return;conn=s;var e=$("st");e.dataset.s=s=="sw"?"busy":s;e.lastChild.textContent=t(s=="ok"?"ready":s=="busy"?"busyS":s=="sw"?"swS":"offS");
   var bn=$("bn"),was=bn.hidden;bn.hidden=s!="off";if(was!=bn.hidden)follow();
 }
@@ -509,47 +509,107 @@ function loadModels(){
     if(r.s==200)models(r.j);
   });
 }
-// The package with both models lists two, and "loaded" says which one runs: the menu shows them (hidden with one).
-function models(j){
-  var L=j&&Array.isArray(j.data)?j.data:[],m=L.filter(function(x){return x&&x.loaded})[0]||L[0];if(!m)return;
-  MODEL=String(m.id||"");if(m.context_length>0)CTX=m.context_length|0;meter();if(!conv.length)renderAll();
-  var e=$("mdl");e.hidden=L.length<2;e.textContent="";
-  L.forEach(function(x){var o=d.createElement("option");o.value=o.textContent=String(x.id||"");e.appendChild(o)});
-  e.value=SW||MODEL;e.disabled=!!SW;
+// ---- model menu (the package with both models) ----
+var SWITCH_POLL_MS = 3000;          // how often to ask /v1/models while the console restarts
+var SWITCH_TIMEOUT_MS = 5 * 60000;  // give up after this long
+
+// The model that runs: the one marked "loaded", else the first one (a package with one model has no "loaded").
+function loadedModel(list) {
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].loaded) return list[i];
+  }
+  return list[0];
 }
-// A chat request that names the other model makes the app restart with it (503 model_loading); then /v1/models is
-// asked until that model is the loaded one. The conversation starts again (undo keeps the old one).
-function switchTo(id){
-  if(!id||id==MODEL||SW)return;
-  if(gen)stop();
-  SW=id;$("mdl").disabled=true;var c=conn;conn="";setConn(c||"ok");upd();toast(t("swT",id));
-  var t0=performance.now();
-  fetch("/v1/chat/completions",{method:"POST",headers:hdrs(1),cache:"no-store",
-    body:JSON.stringify({model:id,messages:[{role:"user",content:"."}],max_tokens:1})}).then(function(r){
-    return r.json().catch(function(){return null}).then(function(j){   // (refused, queue full, or answered: no restart)
-      if(r.status==503&&j&&j.error&&j.error.code=="model_loading")poll();else swEnd(null,false);
-    });
-  },poll);   // (the connection may drop as the app restarts)
-  function poll(){
-    getJSON("/v1/models",5000).then(function(r){
-      var L=r.s==200&&r.j&&Array.isArray(r.j.data)?r.j.data:[],on=L.filter(function(x){return x&&x.loaded})[0];
-      if(on&&on.id==id)return swEnd(r.j,true);
-      if(performance.now()-t0>300000)return swEnd(r.s==200?r.j:null,false);
-      setTimeout(poll,3000);
+
+function modelList(json) {
+  return json && Array.isArray(json.data) ? json.data : [];
+}
+
+// Reads a /v1/models answer: the model that runs, its context, and the menu (shown only with two models).
+function models(json) {
+  var list = modelList(json);
+  var running = loadedModel(list);
+  if (!running) return;
+
+  MODEL = String(running.id || "");
+  if (running.context_length > 0) CTX = running.context_length | 0;
+  meter();
+  if (!conv.length) renderAll();
+
+  var menu = $("mdl");
+  menu.hidden = list.length < 2;
+  menu.textContent = "";
+  list.forEach(function (model) {
+    var option = d.createElement("option");
+    option.value = option.textContent = String(model.id || "");
+    menu.appendChild(option);
+  });
+  menu.value = switchingTo || MODEL;
+  menu.disabled = !!switchingTo;
+}
+
+// A chat request that names the other model makes the app restart with it (503 model_loading).
+// Then the page asks /v1/models until that model is the loaded one.
+function switchTo(id) {
+  if (!id || id == MODEL || switchingTo) return;
+  if (gen) stop();
+
+  switchingTo = id;
+  $("mdl").disabled = true;
+  var current = conn;
+  conn = "";
+  setConn(current || "ok");   // (setConn shows "Switching model" while switchingTo is set)
+  upd();
+  toast(t("swT", id));
+
+  var started = performance.now();
+  var request = {model: id, messages: [{role: "user", content: "."}], max_tokens: 1};
+
+  fetch("/v1/chat/completions", {method: "POST", headers: hdrs(1), cache: "no-store", body: JSON.stringify(request)})
+    .then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (body) {
+        var restarting = response.status == 503 && body && body.error && body.error.code == "model_loading";
+        if (restarting) waitForModel();
+        else switchDone(null, false);   // refused, queue full, or answered by the model that runs
+      });
+    }, waitForModel);   // (the connection may drop because the app restarts)
+
+  function waitForModel() {
+    getJSON("/v1/models", 5000).then(function (r) {
+      var json = r.s == 200 ? r.j : null;
+      var running = loadedModel(modelList(json));
+      if (running && running.loaded && running.id == id) return switchDone(json, true);
+      if (performance.now() - started > SWITCH_TIMEOUT_MS) return switchDone(json, false);
+      setTimeout(waitForModel, SWITCH_POLL_MS);
     });
   }
 }
-function swEnd(j,ok){
-  SW="";if(j)models(j);var e=$("mdl");e.disabled=false;e.value=MODEL;
-  conn="";setConn(j?"ok":"off");health();upd();
-  if(!ok)toast(t("swFail"));else if(conv.length)newChat(t("swDone",MODEL));else toast(t("swDone",MODEL));
+
+// json: the last /v1/models answer, or null when the console did not answer.
+function switchDone(json, ok) {
+  switchingTo = "";
+  if (json) models(json);
+
+  var menu = $("mdl");
+  menu.disabled = false;
+  menu.value = MODEL;
+
+  conn = "";
+  setConn(json ? "ok" : "off");
+  health();
+  upd();
+
+  if (!ok) toast(t("swFail"));
+  else if (conv.length) newChat(t("swDone", MODEL));   // a new chat, with undo
+  else toast(t("swDone", MODEL));
 }
-$("mdl").onchange=function(){switchTo(this.value)};
+
+$("mdl").onchange = function () { switchTo(this.value); };
 
 // ---- sending ----
 function wire(){return conv.map(function(m){return {role:m.r,content:m.c}})}
 function send(){
-  var text=inp.value.trim();if(!text||gen||SW)return;
+  var text=inp.value.trim();if(!text||gen||switchingTo)return;
   inp.value="";size();saveDraft();lsSet("garlic.draft","");
   var u={r:"user",c:text},a={r:"assistant",c:""};
   conv.push(u);save();
@@ -652,7 +712,7 @@ function stop(){
 
 // ---- composer ----
 function size(){inp.style.height="auto";inp.style.height=Math.min(inp.scrollHeight+2,Math.max(96,app.clientHeight*.32))+"px"}
-function upd(){go.disabled=!gen&&(!inp.value.trim()||!!SW)}
+function upd(){go.disabled=!gen&&(!inp.value.trim()||!!switchingTo)}
 function genUI(){app.classList.toggle("gen",!!gen);var l=t(gen?"stop":"send");go.setAttribute("aria-label",l);go.title=l;upd()}
 function thinkUI(){var b=$("tg");b.setAttribute("aria-pressed",THINK);b.title=t(THINK?"tOn":"tOff")}
 function meter(){
