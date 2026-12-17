@@ -21,8 +21,8 @@ Run: python build_chat.py           -> build/chat/IV0000-PSAI00001_00-PS4LOCALAI
                                        of 4 (16 tokens per submission without the batched prompt) (GARLIC_LEAN)
      --flex=N                       -> the program declares its memory (chat/mem/mem_param.c): N MiB of flexible memory
                                        (system RAM) and the extended memory, so the direct memory (the GPU's) is
-                                       5248 - (N + 64) MiB on a base PS4 instead of 4608. The 9B does it by default with
-                                       FLEX_MIB_9B; --flex=0 builds it without (the kernel's defaults), as the 4B.
+                                       5248 - (N + 64) MiB on a base PS4 instead of 4608. The 9B and the 4B do it by
+                                       default (FLEX_MIB_9B, FLEX_MIB_4B); --flex=0 builds it without (the kernel's defaults).
 The console's own second block of direct memory comes in through chat/ext_mem_ps4.c (chat/ext_mem.h: its
 ext_mem_open and ext_mem_close take the place of chat/ext_mem.c's defaults), built like every file in chat/.
 The package gets chat/assets plus the files of its model: chat/assets_9b or chat/assets_4b.
@@ -69,6 +69,10 @@ FULL = "--full" in sys.argv
 # is the extended memory: 4736 MiB of direct memory instead of 4608, and on a PS4 Pro in Neo mode 256 MiB more
 # (chat/mem/mem_param.c).
 FLEX_MIB_9B = 448
+# The 4B has no dictation and its models fit in the engine block without the console's second block: 128 MiB of
+# flexible memory and extended memory 1 and 2 give it 5056 MiB of direct memory, an engine block of 4974 MiB
+# (measured on a base PS4, FW 12.02). With no second-block worker, Close Application is clean.
+FLEX_MIB_4B = 128
 # The 27B mode has no dictation: its flexible memory is malloc's (~70 MiB: fonts, tokenizer, the conversation, the
 # embedding row cache) and Python's heap and stack (16 + 8 MiB; pyrun.c tries smaller heaps if they are not free). Each
 # MiB less here is one more for the model (pc/budget_27b.py); the boot log says how much is left free.
@@ -81,7 +85,20 @@ FLEX_MIB_27B = 64
 # MTP head, and leaves 63 MiB of system RAM.
 DUAL_FLEX = 112
 FLEX_MIB = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--flex=")),
-                None if "--4b" in sys.argv else FLEX_MIB_27B if B27 else DUAL_FLEX if DUAL else FLEX_MIB_9B) or None
+                FLEX_MIB_4B if "--4b" in sys.argv else FLEX_MIB_27B if B27 else DUAL_FLEX if DUAL else FLEX_MIB_9B) or None
+
+# The engine block that must fit in direct memory for a model that does not use the console's second block (MiB).
+# The 4B/Maple engine block is 4974 MiB (measured on a base PS4, FW 12.02); the 9B and 27B deliberately use the
+# second block for 64K context / the whole model, so their value is 0 and they still ask for it.
+ENGINE_MIB = 4974 if "--4b" in sys.argv else 0
+
+def declared_direct_mib(flex):
+    # The kernel keeps 64 MiB and the declaration moves flex to flexible memory (chat/mem/mem_param.c); without a
+    # declaration, direct memory is the kernel's 4608 MiB on a base PS4.
+    return 5248 - (flex + 64) if flex else 4608
+
+# Ask the console for its second block only when the declared direct memory does not already hold the engine block.
+EXT_ASK = 0 if (ENGINE_MIB and FLEX_MIB and declared_direct_mib(FLEX_MIB) >= ENGINE_MIB) else 1
 # the weights of the all-in-one package (the names the .idx files give, see weights_locate)
 FULL_MODELS = (["qwen3.5-4b-q4i.bin"] if "--4b" in sys.argv else ["qwen3.5-9b-q4s.bin", "qwen3.5-9b-mtp.bin"]) +     ["parakeet-v3-q4i.bin", "nemotron-3.5-asr-q4i.bin", "chatterbox-t3.bin", "chatterbox-s3gen-mf.bin"]
 # The 27B: its weights, and the dictation's (loaded on demand while the user dictates, chat/engine_asr27.inc)
@@ -132,6 +149,7 @@ def compile_all(b27=B27, flex=FLEX_MIB, lean="--no-lean" not in sys.argv, objdir
         model = ["-DGARLIC_4B"] if "--4b" in sys.argv else ["-DGARLIC_27B"] if b27 else []
         if b27 and lean:
             model.append("-DGARLIC_LEAN")
+        model.append(f"-DGARLIC_EXT_ASK={EXT_ASK}")   # (main.c: second block only if declared direct memory is short)
         if flex:
             model.append(f"-DGARLIC_FLEX_MIB={flex}")   # (for the log: chat/main.c boot_report)
         jobs.append((src, objdir / (src.stem + ".o"), [*b.CFLAGS, *MP_FLAGS[:2], *model], True))

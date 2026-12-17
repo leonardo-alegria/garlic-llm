@@ -2928,7 +2928,10 @@ int main(void) {
 #endif
 #endif
     boot_report();
-    int ext_ask = 1;   // (a second block of direct memory, when the console's side has one)
+#ifndef GARLIC_EXT_ASK
+#define GARLIC_EXT_ASK 1
+#endif
+    int ext_ask = GARLIC_EXT_ASK;   // (build_chat.py: 0 when declared direct memory already holds the engine block)
 #ifndef GARLIC_4B
     ext_own = sceKernelIsNeoMode() == 1;   // (a PS4 Pro in Neo mode: the block is the program's own, ext_own_open)
     if (!ext_own) {   // (one try: a start that ends before the GPU self-test with the block in hand makes the next one go without)
