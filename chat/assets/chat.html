@@ -35,6 +35,10 @@ p{margin:0}
 .tile{display:grid;place-items:center;width:1.75rem;height:1.75rem;border-radius:22%;background:var(--accent)}
 .tile svg{width:80%;height:80%}
 .st:not([data-s]){opacity:0}
+.mdl{height:2rem;max-width:11rem;padding:0 .625rem;border:1px solid var(--line-hi);border-radius:99px;background:var(--surface);font-size:.8125rem;font-weight:600;color:var(--text-dim);text-overflow:ellipsis;cursor:pointer}
+.mdl:disabled{opacity:.55;cursor:default}
+@media (max-width:40rem){.mdl{max-width:7.5rem}}
+@media (max-width:30rem){.mdl{min-width:0;max-width:6.5rem}.mdl:not([hidden])~#new{flex:none}.top:has(.mdl:not([hidden])) .st span{display:none}}
 .st{transition:opacity .2s;display:flex;align-items:center;gap:.45rem;height:2rem;padding:0 .75rem;border:1px solid var(--line-hi);border-radius:99px;font-size:.8125rem;color:var(--text-dim);white-space:nowrap}
 .st i{width:.4375rem;height:.4375rem;border-radius:50%;background:var(--text-muted);transition:background-color .2s}
 .st[data-s=ok] i{background:var(--green)}
@@ -206,6 +210,7 @@ try{var u=JSON.parse(localStorage.getItem("garlic.ui"));if(u&&u.c)G.theme(u.c);u
 <header class="top">
 <div class="mark"><span class="tile"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#bulb"/></svg></span><b>Garlic <span>LLM</span></b></div>
 <div class="st" id="st" role="status"><i></i><span></span></div>
+<select class="mdl" id="mdl" data-ta="model" hidden></select>
 <button type="button" class="btn" id="new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span data-t="new"></span></button>
 </header>
 <div class="stage"><main id="main"><div class="col" id="log" role="log"></div></main></div>
@@ -289,6 +294,10 @@ undo:["Deshacer","Undo","Desfazer","Отменить","Annuler","Rückgängig","
 newDone:["Nueva conversación iniciada.","New chat started.","Nova conversa iniciada.","Начат новый чат.","Nouvelle discussion commencée.","Neuer Chat gestartet.","بدأت محادثة جديدة.","新しいチャットを始めました。","已开始新对话。","已開始新對話。","새 대화를 시작했어요."],
 err:["La consola respondió con un error:","The console answered with an error:","O console respondeu com um erro:","Консоль ответила ошибкой:","La console a répondu par une erreur :","Die Konsole hat mit einem Fehler geantwortet:","ردّ الجهاز بخطأ:","本体がエラーを返しました：","主机返回了错误：","主機回傳了錯誤：","본체가 오류를 보냈어요:"],
 latest:["Ir al último mensaje","Go to the latest message","Ir para a última mensagem","К последнему сообщению","Aller au dernier message","Zur neuesten Nachricht","انتقل إلى آخر رسالة","最新のメッセージへ","转到最新消息","前往最新訊息","최신 메시지로 이동"],
+swS:["Cambiando de modelo","Switching model","Trocando de modelo","Смена модели","Changement de modèle","Modellwechsel","تبديل النموذج","モデル切り替え中","正在切换模型","正在切換模型","모델 전환 중"],
+swT:["Cambiando a {0}. La consola reinicia la app: 1–2 min.","Switching to {0}. The console restarts the app: 1–2 min.","Trocando para {0}. O console reinicia o app: 1–2 min.","Переключение на {0}. Консоль перезапускает приложение: 1–2 мин.","Passage à {0}. La console redémarre l’app : 1–2 min.","Wechsel zu {0}. Die Konsole startet die App neu: 1–2 Min.","التبديل إلى {0}. تعيد الوحدة تشغيل التطبيق: 1–2 دقيقة.","{0} に切り替え中。コンソールがアプリを再起動します：1～2分。","正在切换到 {0}。主机会重启应用：1–2 分钟。","正在切換到 {0}。主機會重新啟動應用程式：1–2 分鐘。","{0}(으)로 전환 중. 콘솔이 앱을 다시 시작합니다: 1~2분."],
+swDone:["Ahora con {0}.","Now using {0}.","Agora com {0}.","Сейчас: {0}.","Modèle actuel : {0}.","Jetzt mit {0}.","يُستخدم الآن {0}.","{0} を使用中。","正在使用 {0}。","正在使用 {0}。","{0} 사용 중."],
+swFail:["El modelo no cambió. Inténtalo de nuevo.","The model did not change. Try again.","O modelo não mudou. Tente de novo.","Модель не сменилась. Попробуйте ещё раз.","Le modèle n’a pas changé. Réessayez.","Das Modell hat nicht gewechselt. Versuche es erneut.","لم يتغير النموذج. حاول مرة أخرى.","モデルは切り替わりませんでした。もう一度お試しください。","模型未切换。请重试。","模型未切換。請再試一次。","모델이 바뀌지 않았어요. 다시 시도하세요."],
 close:["Cerrar","Close","Fechar","Закрыть","Fermer","Schließen","إغلاق","閉じる","关闭","關閉","닫기"]
 };
 var LI=1,NF,NF1;
@@ -306,7 +315,7 @@ function setLang(fallback){
 }
 
 // ---- state ----
-var CTX=16384,MODEL="",UIKEY=false,THINK=lsGet("garlic.think")=="1";
+var CTX=16384,MODEL="",switchingTo="",UIKEY=false,THINK=lsGet("garlic.think")=="1";
 var conv=[],used=0,gen=null,conn="";
 var app=$("app"),main=$("main"),log=$("log"),inp=$("in"),go=$("go");
 var MOBILE=matchMedia("(hover:none) and (pointer:coarse)").matches;
@@ -475,7 +484,8 @@ function getJSON(path,ms){
   return fetch(path,{headers:hdrs(),signal:c.signal,cache:"no-store"}).then(function(r){return r.json().catch(function(){return null}).then(function(j){return {s:r.status,j:j}})},function(){return {s:0,j:null}}).finally(function(){clearTimeout(tm)});
 }
 function setConn(s){
-  if(s==conn)return;conn=s;var e=$("st");e.dataset.s=s;e.lastChild.textContent=t(s=="ok"?"ready":s=="busy"?"busyS":"offS");
+  if(switchingTo)s="sw";   // (the app restarts: offline for a while is expected)
+  if(s==conn)return;conn=s;var e=$("st");e.dataset.s=s=="sw"?"busy":s;e.lastChild.textContent=t(s=="ok"?"ready":s=="busy"?"busyS":s=="sw"?"swS":"offS");
   var bn=$("bn"),was=bn.hidden;bn.hidden=s!="off";if(was!=bn.hidden)follow();
 }
 var hT=0,hRun=false;
@@ -496,15 +506,110 @@ d.addEventListener("visibilitychange",function(){if(!d.hidden)health()});
 function loadModels(){
   return getJSON("/v1/models").then(function(r){
     if(r.s==401){if($("ov").hidden)askKey(!!KEY);return}
-    var m=r.s==200&&r.j&&r.j.data&&r.j.data[0];
-    if(m){MODEL=String(m.id||"");if(m.context_length>0)CTX=m.context_length|0;meter();if(!conv.length)renderAll()}
+    if(r.s==200)models(r.j);
   });
 }
+// ---- model menu (the package with both models) ----
+var SWITCH_POLL_MS = 3000;          // how often to ask /v1/models while the console restarts
+var SWITCH_TIMEOUT_MS = 5 * 60000;  // give up after this long
+
+// The model that runs: the one marked "loaded", else the first one (a package with one model has no "loaded").
+function loadedModel(list) {
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].loaded) return list[i];
+  }
+  return list[0];
+}
+
+function modelList(json) {
+  return json && Array.isArray(json.data) ? json.data : [];
+}
+
+// Reads a /v1/models answer: the model that runs, its context, and the menu (shown only with two models).
+function models(json) {
+  var list = modelList(json);
+  var running = loadedModel(list);
+  if (!running) return;
+
+  MODEL = String(running.id || "");
+  if (running.context_length > 0) CTX = running.context_length | 0;
+  meter();
+  if (!conv.length) renderAll();
+
+  var menu = $("mdl");
+  menu.hidden = list.length < 2;
+  menu.textContent = "";
+  list.forEach(function (model) {
+    var option = d.createElement("option");
+    option.value = option.textContent = String(model.id || "");
+    menu.appendChild(option);
+  });
+  menu.value = switchingTo || MODEL;
+  menu.disabled = !!switchingTo;
+}
+
+// A chat request that names the other model makes the app restart with it (503 model_loading).
+// Then the page asks /v1/models until that model is the loaded one.
+function switchTo(id) {
+  if (!id || id == MODEL || switchingTo) return;
+  if (gen) stop();
+
+  switchingTo = id;
+  $("mdl").disabled = true;
+  var current = conn;
+  conn = "";
+  setConn(current || "ok");   // (setConn shows "Switching model" while switchingTo is set)
+  upd();
+  toast(t("swT", id));
+
+  var started = performance.now();
+  var request = {model: id, messages: [{role: "user", content: "."}], max_tokens: 1};
+
+  fetch("/v1/chat/completions", {method: "POST", headers: hdrs(1), cache: "no-store", body: JSON.stringify(request)})
+    .then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (body) {
+        var restarting = response.status == 503 && body && body.error && body.error.code == "model_loading";
+        if (restarting) waitForModel();
+        else switchDone(null, false);   // refused, queue full, or answered by the model that runs
+      });
+    }, waitForModel);   // (the connection may drop because the app restarts)
+
+  function waitForModel() {
+    getJSON("/v1/models", 5000).then(function (r) {
+      var json = r.s == 200 ? r.j : null;
+      var running = loadedModel(modelList(json));
+      if (running && running.loaded && running.id == id) return switchDone(json, true);
+      if (performance.now() - started > SWITCH_TIMEOUT_MS) return switchDone(json, false);
+      setTimeout(waitForModel, SWITCH_POLL_MS);
+    });
+  }
+}
+
+// json: the last /v1/models answer, or null when the console did not answer.
+function switchDone(json, ok) {
+  switchingTo = "";
+  if (json) models(json);
+
+  var menu = $("mdl");
+  menu.disabled = false;
+  menu.value = MODEL;
+
+  conn = "";
+  setConn(json ? "ok" : "off");
+  health();
+  upd();
+
+  if (!ok) toast(t("swFail"));
+  else if (conv.length) newChat(t("swDone", MODEL));   // a new chat, with undo
+  else toast(t("swDone", MODEL));
+}
+
+$("mdl").onchange = function () { switchTo(this.value); };
 
 // ---- sending ----
 function wire(){return conv.map(function(m){return {role:m.r,content:m.c}})}
 function send(){
-  var text=inp.value.trim();if(!text||gen)return;
+  var text=inp.value.trim();if(!text||gen||switchingTo)return;
   inp.value="";size();saveDraft();lsSet("garlic.draft","");
   var u={r:"user",c:text},a={r:"assistant",c:""};
   conv.push(u);save();
@@ -607,7 +712,7 @@ function stop(){
 
 // ---- composer ----
 function size(){inp.style.height="auto";inp.style.height=Math.min(inp.scrollHeight+2,Math.max(96,app.clientHeight*.32))+"px"}
-function upd(){go.disabled=!gen&&!inp.value.trim()}
+function upd(){go.disabled=!gen&&(!inp.value.trim()||!!switchingTo)}
 function genUI(){app.classList.toggle("gen",!!gen);var l=t(gen?"stop":"send");go.setAttribute("aria-label",l);go.title=l;upd()}
 function thinkUI(){var b=$("tg");b.setAttribute("aria-pressed",THINK);b.title=t(THINK?"tOn":"tOff")}
 function meter(){
@@ -630,14 +735,14 @@ function toast(msg,undo){
   b.onclick=undo?function(){undo();e.classList.remove("on")}:null;
   e.classList.add("on");clearTimeout(toastT);toastT=setTimeout(function(){e.classList.remove("on")},undo?6000:2600);
 }
-function newChat(){
+function newChat(msg){
   if(gen)stop();
   if(!conv.length){if(!MOBILE)inp.focus();return}
   var old={m:conv,u:used};conv=[];used=0;save();renderAll();meter();
-  toast(t("newDone"),function(){if(gen)return;conv=old.m;used=old.u;save();renderAll();meter()});
+  toast(msg||t("newDone"),function(){if(gen)return;conv=old.m;used=old.u;save();renderAll();meter()});
   if(!MOBILE)inp.focus();
 }
-$("new").onclick=newChat;
+$("new").onclick=function(){newChat()};
 
 // copy: the clipboard API needs https; on plain http a hidden textarea does it
 function copyText(s){
@@ -682,7 +787,7 @@ $("kform").onsubmit=function(e){
   getJSON("/v1/models").then(function(r){
     if(r.s==401){KEY=old;$("kbad").hidden=false;kf.select();return}
     lsSet("garlic.key",k);closeKey();
-    var m=r.s==200&&r.j&&r.j.data&&r.j.data[0];if(m){MODEL=String(m.id||"");if(m.context_length>0)CTX=m.context_length|0;meter();if(!conv.length)renderAll()}
+    if(r.s==200)models(r.j);
     if(keyWait){var w=keyWait;keyWait=null;w()}
   });
 };
