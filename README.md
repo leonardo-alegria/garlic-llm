@@ -182,6 +182,7 @@ python pc/convert_9b_q4s.py --mix=models/<model>-mix.bin --out=models/<model>
 - The first command checks the model against Qwen3.5-9B: its configuration and the name and shape of every tensor. A model that does not match stops there, with a list of what differs.
 - The second runs on Modal, like the first conversion of the built-in model (see [Build from source](#build-from-source)).
 - The last writes `models/<model>/`, the folder for the console.
+- Without Modal: `python pc/convert_9b_local.py --src=<owner>/<model>` writes the same file on this PC, in place of the second command and the two downloads. It needs numpy, about 1.5 GB of memory and 5 GB of disk, and reads the model's 19 GB from Hugging Face as it goes.
 
 **Convert a 27B.** The model must be a GGUF in the built-in model's ternary format (PTQ1_0), with the same tensors and shapes. On a PC with this repository:
 
